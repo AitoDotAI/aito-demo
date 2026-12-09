@@ -13,7 +13,7 @@ The Aito.ai demo highlights 13 production-ready ML features that can be build ex
 
 ```bash
 # Test the API instantly (no signup required; a public read-only key)
-curl -X POST https://shared.aito.ai/db/aito-demo/env/v2/api/v2/_predict \
+curl -X POST https://shared.aito.ai/db/aito-demo/api/v2/_predict \
   -H "x-api-key: yg4rTlXkqDzm4y8gPeY75HCKaNwfbTQ2si64ONTi" \
   -H "Content-Type: application/json" \
   -d '{

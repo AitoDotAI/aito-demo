@@ -39,7 +39,10 @@ if (!aitoApiKey) {
 // `REACT_APP_AITO_ENV` overrides the name; the default below must match
 // the deployed env or the app points at an env that does not exist.
 const useRep2 = process.env.REACT_APP_USE_REP2 !== 'false'
-const aitoEnvName = process.env.REACT_APP_AITO_ENV || (useRep2 ? 'v2' : 'master')
+// 2026-12-09: the v2 representation was promoted to `master`, so master IS the
+// Rep2 env now and the default is `master` for both API versions. The old
+// Rep1 data is kept in the `master-rep1-backup` env.
+const aitoEnvName = process.env.REACT_APP_AITO_ENV || 'master'
 const aitoApiVersion = useRep2 ? 'v2' : 'v1'
 
 // `master` env paths use unprefixed `/api/...`; named envs use the
@@ -77,7 +80,7 @@ const config = {
     url: aitoUrl,
     apiKey: aitoApiKey,
     // New (rep2-aware) routing surface.
-    apiBase,             // e.g. "https://.../api/v1" or "https://.../env/v2/api/v2"
+    apiBase,             // e.g. "https://.../api/v2" or "https://.../env/<name>/api/v2"
     apiVersion: aitoApiVersion,  // 'v1' | 'v2'
     envName: aitoEnvName,        // 'master' | 'v2' | …
     useRep2,
