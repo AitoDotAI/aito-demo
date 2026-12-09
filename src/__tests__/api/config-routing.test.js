@@ -19,15 +19,15 @@ const load = (env) => {
 }
 
 describe('default API routing', () => {
-  it('targets v2 / Rep2 / the `v2` env when nothing is set', () => {
+  it('targets v2 / Rep2 / the master env when nothing is set', () => {
     const c = load({
       REACT_APP_USE_REP2: undefined,
       REACT_APP_AITO_ENV: undefined,
       REACT_APP_AITO_URL: undefined,
     })
     expect(c.aito.apiVersion).toBe('v2')
-    expect(c.aito.envName).toBe('v2')
-    expect(c.aito.apiBase).toBe('https://shared.aito.ai/db/aito-demo/env/v2/api/v2')
+    expect(c.aito.envName).toBe('master')
+    expect(c.aito.apiBase).toBe('https://shared.aito.ai/db/aito-demo/api/v2')
   })
 
   it('reverts to v1 / Rep1 / master on REACT_APP_USE_REP2=false', () => {

@@ -88,7 +88,7 @@ REACT_APP_USE_REP2=true npm start
 
 ```
 REACT_APP_USE_REP2=false → https://shared.aito.ai/db/aito-demo/api/v1
-REACT_APP_USE_REP2=true  → https://shared.aito.ai/db/aito-demo/env/v2/api/v2
+REACT_APP_USE_REP2=true  → https://shared.aito.ai/db/aito-demo/api/v2   (master, promoted 2026-12-09)
 ```
 
 Override the env name explicitly with `REACT_APP_AITO_ENV=<name>` if
@@ -106,12 +106,13 @@ Verified by `npm run v2:parity`, which replays every query shape against both
 versions and diffs the payloads: **0 breaks, 0 unexplained gaps**. The captured
 run is `docs/v2-parity.json`.
 
-### The default is still v1
+### The default is v2, against master
 
-`REACT_APP_USE_REP2` defaults to false, so the production demo continues to
-serve `/api/v1` against `master`. Flipping the default is a separate decision:
-the app works on v2, but v2 returns different ML values (see below), and that
-changes what the demo shows.
+`REACT_APP_USE_REP2` defaults to true. On 2026-12-09 the `v2` env was promoted
+to `master`, so the demo calls `<url>/api/v2` on master. The previous Rep1
+master is kept as the `master-rep1-backup` env (an undo path, not disaster
+recovery). The `v2` env still exists and is identical until it is deleted.
+v2 returns different ML values from v1 (see below).
 
 ## Differences that required a code change
 
