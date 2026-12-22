@@ -24,18 +24,34 @@ app.use(express.json({ limit: '10mb' }));
 // Serve static files from React build
 app.use(express.static(path.join(__dirname, 'build')));
 
-// Azure OpenAI configuration
+// Azure OpenAI configuration.
+// Server-only names (OPENAI_MODEL_*). They used to be REACT_APP_OPENAI_*, a
+// prefix CRA inlines into the public bundle at build time
+// (td-20261222120230855372). The legacy names are still read as a TRANSITION
+// fallback, so a deploy before the secret store is renamed keeps chat working;
+// remove openaiEnv's fallback once the demos box sets OPENAI_MODEL_*.
+const openaiLegacyWarned = new Set();
+function openaiEnv(suffix) {
+  const current = process.env[`OPENAI_${suffix}`];
+  if (current) return current;
+  const legacy = process.env[`REACT_APP_OPENAI_${suffix}`];
+  if (legacy && !openaiLegacyWarned.has(suffix)) {
+    openaiLegacyWarned.add(suffix);
+    console.warn(`⚠️  Using legacy REACT_APP_OPENAI_${suffix}; rename it to OPENAI_${suffix} (server-only).`);
+  }
+  return legacy;
+}
 const AZURE_CONFIG = {
-  apiKey: process.env.REACT_APP_OPENAI_MODEL_API_KEY,
-  resourceName: process.env.REACT_APP_OPENAI_RESOURCE_NAME,
-  deploymentName: process.env.REACT_APP_OPENAI_MODEL_DEPLOYMENT || 'gpt-4',
-  apiVersion: process.env.REACT_APP_OPENAI_MODEL_API_VERSION || '2024-02-15-preview'
+  apiKey: openaiEnv('MODEL_API_KEY'), // process.env.OPENAI_MODEL_API_KEY (server-only)
+  resourceName: openaiEnv('RESOURCE_NAME'),
+  deploymentName: openaiEnv('MODEL_DEPLOYMENT') || 'gpt-4',
+  apiVersion: openaiEnv('MODEL_API_VERSION') || '2024-02-15-preview'
 };
 
 // Construct proper Azure OpenAI endpoint URL
 function getAzureEndpoint() {
-  const baseURL = process.env.REACT_APP_OPENAI_MODEL_URL;
-  const resourceName = process.env.REACT_APP_OPENAI_RESOURCE_NAME;
+  const baseURL = openaiEnv('MODEL_URL');
+  const resourceName = openaiEnv('RESOURCE_NAME');
   
   if (baseURL) {
     // If full URL is provided, use it directly but ensure it ends correctly
@@ -44,7 +60,7 @@ function getAzureEndpoint() {
     // If only resource name is provided, construct the URL
     return `https://${resourceName}.openai.azure.com`;
   } else {
-    throw new Error('Either REACT_APP_OPENAI_MODEL_URL or REACT_APP_OPENAI_RESOURCE_NAME must be provided');
+    throw new Error('Either OPENAI_MODEL_URL or OPENAI_RESOURCE_NAME must be provided');
   }
 }
 
@@ -70,7 +86,7 @@ try {
   console.log(`   Full Base URL: ${azureEndpoint}/openai/deployments/${AZURE_CONFIG.deploymentName}`);
   console.log(`   Deployment: ${AZURE_CONFIG.deploymentName}`);
   console.log(`   API Version: ${AZURE_CONFIG.apiVersion}`);
-  console.log(`   API Key: ${AZURE_CONFIG.apiKey ? AZURE_CONFIG.apiKey.substring(0, 10) + '...' : 'MISSING'}`);
+  console.log(`   API Key: ${AZURE_CONFIG.apiKey ? '[CONFIGURED]' : 'MISSING'}`);
 } catch (error) {
   console.error('❌ Failed to initialize Azure OpenAI client:', error.message);
   openai = null;
@@ -560,9 +576,9 @@ app.listen(PORT, () => {
   // Log configuration (without sensitive data)
   console.log('\n🔧 Configuration:');
   console.log(`   Deployment: ${AZURE_CONFIG.deploymentName}`);
-  console.log(`   Resource URL: ${process.env.REACT_APP_OPENAI_MODEL_URL ? '[CONFIGURED]' : '[MISSING]'}`);
-  console.log(`   Resource Name: ${process.env.REACT_APP_OPENAI_RESOURCE_NAME ? '[CONFIGURED]' : '[MISSING]'}`);
-  console.log(`   API Key: ${process.env.REACT_APP_OPENAI_MODEL_API_KEY ? '[CONFIGURED]' : '[MISSING]'}`);
+  console.log(`   Resource URL: ${openaiEnv('MODEL_URL') ? '[CONFIGURED]' : '[MISSING]'}`);
+  console.log(`   Resource Name: ${openaiEnv('RESOURCE_NAME') ? '[CONFIGURED]' : '[MISSING]'}`);
+  console.log(`   API Key: ${openaiEnv('MODEL_API_KEY') ? '[CONFIGURED]' : '[MISSING]'}`);
   console.log(`   API Version: ${AZURE_CONFIG.apiVersion}`);
   console.log(`   Client Status: ${openai ? '✅ Ready' : '❌ Failed'}`);
 });

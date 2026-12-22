@@ -130,13 +130,13 @@ class Chat extends Component {
                 <Alert color="warning">
                   <h5>Chat Not Configured</h5>
                   <p>
-                    The AI chat feature requires OpenAI API configuration. 
-                    Please set up the following environment variables:
+                    The AI chat runs through the server (server.js), which needs
+                    these server-only environment variables (never REACT_APP_*):
                   </p>
                   <ul>
-                    <li>REACT_APP_OPENAI_MODEL_URL</li>
-                    <li>REACT_APP_OPENAI_MODEL_API_KEY</li>
-                    <li>REACT_APP_OPENAI_MODEL_DEPLOYMENT</li>
+                    <li>OPENAI_MODEL_URL</li>
+                    <li>OPENAI_MODEL_API_KEY</li>
+                    <li>OPENAI_MODEL_DEPLOYMENT</li>
                   </ul>
                 </Alert>
               </div>
