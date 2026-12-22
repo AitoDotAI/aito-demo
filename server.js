@@ -248,6 +248,15 @@ function getAzureEndpoint() {
 // Initialize OpenAI client with proper Azure configuration
 let openai;
 
+// Injectable for tests only (scripts/cart-resolve.test.js): a stub OpenAI client
+// and tool executor, so a route can be exercised without any network call.
+const deps = { executeCustomerTool };
+function __setTestDeps({ openai: o, executeCustomerTool: e } = {}) {
+  if (process.env.NODE_ENV !== 'test') throw new Error('__setTestDeps is for tests only');
+  if (o) openai = o;
+  if (e) deps.executeCustomerTool = e;
+}
+
 try {
   const azureEndpoint = getAzureEndpoint();
   
@@ -393,7 +402,7 @@ app.post('/api/assistant/customer', async (req, res) => {
       // Execute each tool call
       for (const toolCall of assistantMessage.tool_calls) {
         try {
-          const toolResult = await executeCustomerTool(
+          const toolResult = await deps.executeCustomerTool(
             toolCall.function.name,
             JSON.parse(toolCall.function.arguments),
             context.userId || context.user || 'guest',
@@ -402,51 +411,19 @@ app.post('/api/assistant/customer', async (req, res) => {
 
           // Track cart operations for frontend sync
           if (toolCall.function.name === 'add_to_cart' && toolResult.success) {
-            // For add_to_cart, we need to get the actual product data
-            const args = JSON.parse(toolCall.function.arguments);
-            const productIdsToAdd = args.productIds || [];
-            
-            if (productIdsToAdd.length > 0) {
-              const productsToAdd = [];
-              
-              // Check if we just called get_smart_cart_predictions
-              const prevToolCalls = messages.filter(m => m.role === 'tool').slice(-5); // Check last 5 tool responses
-              let smartCartProducts = [];
-              
-              for (const toolMsg of prevToolCalls) {
-                try {
-                  const toolData = JSON.parse(toolMsg.content);
-                  if (toolData.products && Array.isArray(toolData.products)) {
-                    smartCartProducts = toolData.products;
-                    break;
-                  }
-                } catch (e) {
-                  // Continue if parsing fails
-                }
-              }
-              
-              // Map each product ID to its full product data
-              for (const productId of productIdsToAdd) {
-                let product = smartCartProducts.find(p => p.id === productId);
-                
-                if (!product) {
-                  // Fallback: create minimal product object
-                  product = {
-                    id: productId,
-                    name: 'Product',
-                    price: 0
-                  };
-                }
-                
-                productsToAdd.push(product);
-              }
-              
-              if (productsToAdd.length > 0) {
-                cartOperations.push({
-                  type: 'add',
-                  products: productsToAdd
-                });
-              }
+            // The product data comes from THIS turn's tool result, which the
+            // server resolved from the catalogue by id (customerTools addToCart ->
+            // getProductsByIds). Never from earlier tool results in the history:
+            // the client sends those back and could forge any product or price
+            // (td-20261222122715864889). An id the catalogue does not know is
+            // simply absent here, so it is dropped rather than invented.
+            const productsToAdd = (Array.isArray(toolResult.products) ? toolResult.products : [])
+              .filter((p) => p && p.id != null);
+            if (productsToAdd.length > 0) {
+              cartOperations.push({
+                type: 'add',
+                products: productsToAdd
+              });
             }
           } else if (toolCall.function.name === 'remove_from_cart' && toolResult.success) {
             const args = JSON.parse(toolCall.function.arguments);
@@ -676,6 +653,7 @@ if (require.main === module) app.listen(PORT, () => {
 });
 
 module.exports = app;
+module.exports.__setTestDeps = __setTestDeps;
 module.exports.limits = {
   sanitizeHistory, sanitizeContext, rateKey,
   MAX_MESSAGE_CHARS, MAX_HISTORY_ITEMS, MAX_HISTORY_ITEM_CHARS,
