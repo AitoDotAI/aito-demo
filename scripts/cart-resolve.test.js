@@ -93,3 +93,35 @@ test('an unknown id is dropped, not invented as {Product, 0}', async () => {
   assert.ok(!adds.some((p) => p.id === 'FORGED-999' || p.name === 'Product'), `invented: ${JSON.stringify(adds)}`);
   assert.deepStrictEqual(adds, [REAL]);
 });
+
+test('__setTestDeps refuses outside NODE_ENV=test (unset and production)', () => {
+  const { spawnSync } = require('node:child_process');
+  const path = require('node:path');
+  const probe = `
+    const app = require(${JSON.stringify(path.join(__dirname, '..', 'server.js'))});
+    try { app.__setTestDeps({ openai: {} }); console.log('ACCEPTED'); }
+    catch (e) { console.log('REFUSED'); }
+    process.exit(0);`;
+  for (const nodeEnv of [undefined, 'production', 'development', '']) {
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME };
+    if (nodeEnv !== undefined) env.NODE_ENV = nodeEnv;
+    const r = spawnSync(process.execPath, ['-e', probe], { env, encoding: 'utf8', timeout: 20000 });
+    assert.match(r.stdout, /REFUSED/, `NODE_ENV=${nodeEnv === undefined ? '(unset)' : JSON.stringify(nodeEnv)}: ${r.stdout}${r.stderr}`);
+  }
+});
+
+test('__setTestDeps is a module export only, never wired to a route', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
+  const uses = src.split('\n').filter((l) => l.includes('__setTestDeps'));
+  // Allowed: its definition, its own guard's error text, and the export. Nothing else,
+  // and in particular no app.get/post/use/all line can reach it.
+  const allowed = [
+    /^function __setTestDeps\(/,
+    /throw new Error\('__setTestDeps is for tests only'\)/,
+    /^module\.exports\.__setTestDeps = __setTestDeps;$/,
+  ];
+  const other = uses.filter((l) => !allowed.some((re) => re.test(l)));
+  assert.deepStrictEqual(other, [], 'unexpected reference(s) to __setTestDeps');
+  assert.ok(!uses.some((l) => /\bapp\.(get|post|put|patch|delete|use|all)\(/.test(l)));
+  assert.ok(uses.some((l) => allowed[0].test(l)) && uses.some((l) => allowed[2].test(l)));
+});
