@@ -54,11 +54,16 @@ REACT_APP_CHAT_BACKEND_URL=http://localhost:3001
 - `POST /api/assistant/customer` - Shopping assistant (`{message, context, conversationHistory}`)
 - `POST /api/assistant/admin` - Admin assistant (`{message, context}`)
 
-These spend the Azure OpenAI key, so they are guarded: same-origin browsers only
-(plus `CHAT_ALLOWED_ORIGINS`, default `http://localhost:3000`), a per-IP limit of
-`CHAT_RATE_LIMIT` requests per `CHAT_RATE_WINDOW_MS` (default 20 per 10 min), a
-256 kB body and a message of at most 2000 characters. The model sees only the
-last 20 history messages, each cut to 4000 characters.
+These spend the Azure OpenAI key, so they are guarded:
+- browsers: same-origin only, plus `CHAT_ALLOWED_ORIGINS` (default `http://localhost:3000`);
+- per client: `CHAT_RATE_LIMIT` requests per `CHAT_RATE_WINDOW_MS` (default 20 per 10 min),
+  keyed by IPv4 address or IPv6 /64;
+- for everyone together: `CHAT_DAILY_BUDGET` requests per UTC day (default 2000), then 503;
+- input: a 256 kB body and a message of at most 2000 characters. History is rebuilt
+  from a whitelist (user and assistant turns only, known tools only): the last 20
+  turns, 4000 characters each, tool results 4000 characters as serialised. Context
+  keeps only userId, user and currentPage (200 characters each) and up to 100 cart items.
+
 Model and `max_completion_tokens` are fixed on the server. There is no raw
 completion passthrough.
 
