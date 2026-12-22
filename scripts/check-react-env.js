@@ -24,10 +24,14 @@
 const fs = require('fs');
 const path = require('path');
 
-// Values that are meant to ship to the browser. Amplitude browser keys are
-// public by design; the Aito key a demo frontend uses is a READ-only key.
+// Values that are meant to ship to the browser. Adding a name here publishes its
+// value: give a reason, and never add a write-capable credential.
 const PUBLIC_BY_DESIGN = new Set([
+  // Amplitude browser keys are public by design.
   'REACT_APP_AMPLITUDE_KEY',
+  // Allowlisted ONLY because it holds an Aito READ-ONLY key. A read/write
+  // (admin) Aito key under this name would be a leak, and this list would not
+  // catch it.
   'REACT_APP_AITO_API_KEY',
   'REACT_APP_SENTRY_DSN',
   'REACT_APP_ANALYTICS_ID',
@@ -74,9 +78,15 @@ function check(cwd = process.cwd()) {
   const problems = [];
   for (const [where, env] of sources(cwd)) {
     for (const [name, value] of Object.entries(env)) {
-      if (!name.startsWith('REACT_APP_') || value == null || value === '') continue;
-      const v = String(value);
-      if (SECRET_NAME.test(name)) {
+      if (!name.startsWith('REACT_APP_') || value == null) continue;
+      // Trim: a trailing newline or space must not slip a key past keyShaped().
+      const v = String(value).trim();
+      if (v === '') continue;
+      if (v.includes('$')) {
+        // react-scripts runs dotenv-expand, so `REACT_APP_X=${SERVER_SECRET}`
+        // inlines a server-only value that this check would never see.
+        problems.push(`${name} (${where}): value contains a \${...} reference, which CRA expands at build time`);
+      } else if (SECRET_NAME.test(name)) {
         problems.push(`${name} (${where}): name marks a secret, value set (len=${v.length})`);
       } else if (!PUBLIC_BY_DESIGN.has(name) && keyShaped(v)) {
         problems.push(`${name} (${where}): key-shaped value (len=${v.length})`);

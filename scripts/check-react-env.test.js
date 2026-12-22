@@ -95,14 +95,49 @@ test('the guard NEVER prints a value', () => {
     { ['.env' + '.local']: `REACT_APP_HELPER="${FAKE_LONG}"\n` },
   );
   assert.strictEqual(r.code, 1, r.out);
+  // Not vacuous: the guard must have run and named all three...
+  for (const name of ['REACT_APP_FEATURE_X', 'REACT_APP_SOMETHING', 'REACT_APP_HELPER']) {
+    assert.match(r.out, new RegExp(name), `guard did not name ${name}`);
+  }
+  // ...without printing any of the values.
   for (const v of [FAKE_SK, FAKE_HEX32, FAKE_LONG, 'a'.repeat(12), 'f'.repeat(12), 'Ab1Ab1Ab1']) {
     assert.ok(!r.out.includes(v), 'guard output contains (part of) a value');
   }
 });
 
-test('npm run build runs the guard first (prebuild)', () => {
+test('a ${VAR} reference in a REACT_APP_* value fails (CRA expands it from the env)', () => {
+  // react-scripts runs dotenv-expand over the dotenv files, so this line would
+  // inline the server-only key while the guard only saw "${...}".
+  const r = runGuard(
+    { OPENAI_MODEL_API_KEY: FAKE_SK },
+    { ['.env' + '.production']: 'REACT_APP_CFG=${OPENAI_MODEL_API_KEY}\n' },
+  );
+  assert.strictEqual(r.code, 1, r.out);
+  assert.match(r.out, /REACT_APP_CFG .*reference/);
+  assert.ok(!r.out.includes(FAKE_SK));
+});
+
+test('surrounding whitespace does not hide a key-shaped value', () => {
+  const r = runGuard({ REACT_APP_FEATURE_X: FAKE_SK + '\n' });
+  assert.strictEqual(r.code, 1, r.out);
+  const r2 = runGuard({ REACT_APP_FEATURE_X: '  ' + FAKE_HEX32 + ' ' });
+  assert.strictEqual(r2.code, 1, r2.out);
+});
+
+test('the build script itself runs the guard (prebuild hooks can be skipped)', () => {
+  // --ignore-scripts, `npx react-scripts build` and Yarn 2+ all skip "prebuild".
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.scripts.prebuild || '', /check-react-env\.js/);
+  assert.match(pkg.scripts.build || '', /^node scripts\/check-react-env\.js && /);
+});
+
+test('the docker build context excludes every dotenv file CRA would load', () => {
+  // Dockerfile.backend does `COPY . .` then `npm run build`, so a local dotenv
+  // file in the context gets inlined into the bundle AND copied into the image.
+  const lines = fs.readFileSync(path.join(ROOT, '.dockerignore'), 'utf8')
+    .split(/\r?\n/).map((l) => l.trim());
+  const base = '.env';
+  assert.ok(lines.includes(base), `.dockerignore must list ${base}`);
+  assert.ok(lines.includes(base + '.*'), `.dockerignore must list ${base}.*`);
 });
 
 test('the client bundle source reads no REACT_APP_*OPENAI* variable', () => {

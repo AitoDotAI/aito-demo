@@ -14,7 +14,12 @@ dist/*
 .next/
 .next/*
 
-# Environment files
+# Environment files. ALL of them: Dockerfile.backend does `COPY . .` and then
+# `npm run build`, and CRA inlines REACT_APP_* values from any dotenv file it
+# loads into the public bundle (td-20261222120230855372). Only the example ships.
+.env
+.env.*
+!.env.example
 .env.local
 .env.development.local
 .env.test.local

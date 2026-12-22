@@ -154,7 +154,7 @@ app.post('/api/chat/completions', async (req, res) => {
     res.json(completion);
 
   } catch (error) {
-    console.error('OpenAI API Error:', error);
+    console.error('OpenAI API Error:', error && error.message, error && error.status);
     
     // Handle different types of errors
     if (error.status) {
@@ -357,7 +357,7 @@ app.post('/api/assistant/customer', async (req, res) => {
             content: JSON.stringify(toolResult)
           });
         } catch (toolError) {
-          console.error(`Tool execution error for ${toolCall.function.name}:`, toolError);
+          console.error(`Tool execution error for ${toolCall.function.name}:`, toolError && toolError.message);
           
           // Provide specific error messages for configuration issues
           let errorMessage = toolError.message || 'An error occurred while processing your request.';
@@ -453,7 +453,7 @@ app.post('/api/assistant/customer', async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Customer assistant error:', error);
+    console.error('Customer assistant error:', error && error.message, error && error.status);
     res.status(500).json({
       error: 'Failed to process customer request',
       message: error.message
@@ -525,7 +525,7 @@ app.post('/api/assistant/admin', async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Admin assistant error:', error);
+    console.error('Admin assistant error:', error && error.message, error && error.status);
     res.status(500).json({
       error: 'Failed to process admin request',
       message: error.message
@@ -541,7 +541,7 @@ app.get('/api/models', async (req, res) => {
     const models = await openai.models.list();
     res.json(models);
   } catch (error) {
-    console.error('Error fetching models:', error);
+    console.error('Error fetching models:', error && error.message, error && error.status);
     res.status(500).json({
       error: 'Failed to fetch models',
       message: error.message
@@ -557,7 +557,7 @@ app.get('*', (req, res) => {
 
 // Error handling middleware
 app.use((error, req, res, next) => {
-  console.error('Unhandled error:', error);
+  console.error('Unhandled error:', error && error.message, error && error.status);
   res.status(500).json({
     error: 'Internal server error',
     message: error.message
