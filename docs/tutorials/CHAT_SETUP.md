@@ -51,8 +51,16 @@ REACT_APP_CHAT_BACKEND_URL=http://localhost:3001
 ### Backend Server (Port 3001)
 
 - `GET /health` - Health check endpoint
-- `POST /api/chat/completions` - Chat completion endpoint
-- `GET /api/models` - List available models (debugging)
+- `POST /api/assistant/customer` - Shopping assistant (`{message, context, conversationHistory}`)
+- `POST /api/assistant/admin` - Admin assistant (`{message, context}`)
+
+These spend the Azure OpenAI key, so they are guarded: same-origin browsers only
+(plus `CHAT_ALLOWED_ORIGINS`, default `http://localhost:3000`), a per-IP limit of
+`CHAT_RATE_LIMIT` requests per `CHAT_RATE_WINDOW_MS` (default 20 per 10 min), a
+256 kB body and a message of at most 2000 characters. The model sees only the
+last 20 history messages, each cut to 4000 characters.
+Model and `max_completion_tokens` are fixed on the server. There is no raw
+completion passthrough.
 
 ### Frontend Usage
 
@@ -187,10 +195,10 @@ npm run start:backend
 # Test backend health
 curl http://localhost:3001/health
 
-# Test chat completion
-curl -X POST http://localhost:3001/api/chat/completions \
+# Test the shopping assistant
+curl -X POST http://localhost:3001/api/assistant/customer \
   -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"Hello"}]}'
+  -d '{"message":"Hello","context":{},"conversationHistory":[]}'
 ```
 
 ## Production Deployment

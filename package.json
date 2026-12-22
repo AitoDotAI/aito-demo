@@ -30,6 +30,7 @@
     "start:dev": "concurrently \"npm run start:backend\" \"npm start\"",
     "build": "node scripts/check-react-env.js && GENERATE_SOURCEMAP=false react-scripts build",
     "test:env-guard": "node --test scripts/check-react-env.test.js",
+    "test:chat-proxy": "node --test --test-force-exit scripts/chat-proxy.test.js",
     "test": "react-scripts test",
     "test:coverage": "react-scripts test --coverage --watchAll=false",
     "eject": "react-scripts eject",
