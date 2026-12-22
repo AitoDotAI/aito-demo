@@ -36,11 +36,11 @@ npm start
 Ensure your `.env` file contains the Azure OpenAI configuration:
 
 ```env
-REACT_APP_OPENAI_MODEL_API_KEY=your_azure_openai_api_key
-REACT_APP_OPENAI_MODEL_URL=https://your-resource.openai.azure.com
-REACT_APP_OPENAI_MODEL_API_VERSION=2024-02-15-preview
-REACT_APP_OPENAI_MODEL_DEPLOYMENT=your_gpt4_deployment_name
-REACT_APP_OPENAI_MODEL_NAME=gpt-4
+OPENAI_MODEL_API_KEY=your_azure_openai_api_key
+OPENAI_MODEL_URL=https://your-resource.openai.azure.com
+OPENAI_MODEL_API_VERSION=2024-02-15-preview
+OPENAI_MODEL_DEPLOYMENT=your_gpt4_deployment_name
+OPENAI_MODEL_NAME=gpt-4
 
 # Optional: Custom backend URL (defaults to http://localhost:3001)
 REACT_APP_CHAT_BACKEND_URL=http://localhost:3001
@@ -112,18 +112,18 @@ This usually means incorrect Azure OpenAI endpoint configuration. Follow these s
 
 **Option A: Using Full URL**
 ```env
-REACT_APP_OPENAI_MODEL_URL="https://your-resource-name.openai.azure.com"
-REACT_APP_OPENAI_MODEL_API_KEY="your-32-character-api-key"
-REACT_APP_OPENAI_MODEL_DEPLOYMENT="your-deployment-name"
-REACT_APP_OPENAI_MODEL_API_VERSION="2024-02-15-preview"
+OPENAI_MODEL_URL="https://your-resource-name.openai.azure.com"
+OPENAI_MODEL_API_KEY="your-32-character-api-key"
+OPENAI_MODEL_DEPLOYMENT="your-deployment-name"
+OPENAI_MODEL_API_VERSION="2024-02-15-preview"
 ```
 
 **Option B: Using Resource Name**
 ```env
-REACT_APP_OPENAI_RESOURCE_NAME="your-resource-name"
-REACT_APP_OPENAI_MODEL_API_KEY="your-32-character-api-key"
-REACT_APP_OPENAI_MODEL_DEPLOYMENT="your-deployment-name"
-REACT_APP_OPENAI_MODEL_API_VERSION="2024-02-15-preview"
+OPENAI_RESOURCE_NAME="your-resource-name"
+OPENAI_MODEL_API_KEY="your-32-character-api-key"
+OPENAI_MODEL_DEPLOYMENT="your-deployment-name"
+OPENAI_MODEL_API_VERSION="2024-02-15-preview"
 ```
 
 #### Step 3: Common Configuration Mistakes
@@ -135,11 +135,11 @@ REACT_APP_OPENAI_MODEL_API_VERSION="2024-02-15-preview"
 ❌ **Wrong URL format**
 ```env
 # WRONG - missing https:// or wrong domain
-REACT_APP_OPENAI_MODEL_URL="my-resource.openai.azure.com"
-REACT_APP_OPENAI_MODEL_URL="https://my-resource.azure.com"
+OPENAI_MODEL_URL="my-resource.openai.azure.com"
+OPENAI_MODEL_URL="https://my-resource.azure.com"
 
 # CORRECT
-REACT_APP_OPENAI_MODEL_URL="https://my-resource.openai.azure.com"
+OPENAI_MODEL_URL="https://my-resource.openai.azure.com"
 ```
 
 ❌ **Old API version**

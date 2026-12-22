@@ -34,11 +34,11 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:${PORT:-80}/health || exit 1
 
 # Set environment variables for OpenAI (these will be overridden by App Service settings)
-ENV REACT_APP_OPENAI_MODEL_URL=https://dummy.openai.azure.com
-ENV REACT_APP_OPENAI_RESOURCE_NAME=dummy
-ENV REACT_APP_OPENAI_MODEL_API_KEY=dummy
-ENV REACT_APP_OPENAI_MODEL_DEPLOYMENT=gpt-4
-ENV REACT_APP_OPENAI_MODEL_API_VERSION=2024-02-15-preview
+ENV OPENAI_MODEL_URL=https://dummy.openai.azure.com
+ENV OPENAI_RESOURCE_NAME=dummy
+ENV OPENAI_MODEL_API_KEY=dummy
+ENV OPENAI_MODEL_DEPLOYMENT=gpt-4
+ENV OPENAI_MODEL_API_VERSION=2024-02-15-preview
 
 # Set chat backend URL to empty (uses relative URLs since frontend and backend are served together)
 ENV REACT_APP_CHAT_BACKEND_URL=""

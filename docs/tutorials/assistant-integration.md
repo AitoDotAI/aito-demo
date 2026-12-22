@@ -383,7 +383,7 @@ describe('Shopping Assistant Tools', () => {
 # Required environment variables
 REACT_APP_AITO_URL=https://your-instance.aito.app
 REACT_APP_AITO_API_KEY=your-aito-api-key
-REACT_APP_OPENAI_API_KEY=your-openai-key
+OPENAI_API_KEY=your-openai-key
 
 # Optional configuration
 REACT_APP_ASSISTANT_MODEL=gpt-4-turbo-preview

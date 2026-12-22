@@ -264,7 +264,7 @@ Edit `.env`:
 ```bash
 REACT_APP_AITO_URL=https://your-instance.aito.app
 REACT_APP_AITO_API_KEY=your-api-key
-REACT_APP_OPENAI_API_KEY=your-openai-key  # For AI assistants
+OPENAI_API_KEY=your-openai-key  # For AI assistants
 REACT_APP_ENVIRONMENT=development
 ```
 
