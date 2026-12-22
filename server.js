@@ -17,9 +17,190 @@ dotenv.config();
 const app = express();
 const PORT = process.env.BACKEND_PORT || process.env.PORT || 3010;
 
-// Middleware
-app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+// ---------------------------------------------------------------------------
+// The chat routes spend our Azure OpenAI key, so they are not open to the world
+// (td-20261222121603138603). Until 22.12.2026 this was cors() for every origin,
+// a 10 MB body limit, no rate limit, and a raw /api/chat/completions passthrough.
+// ---------------------------------------------------------------------------
+
+// Client IP behind nginx: the container nginx (and the host nginx in front of
+// it) APPEND the peer to X-Forwarded-For. Trusting only loopback and private
+// hops makes req.ip the rightmost untrusted address, the real client, so a
+// spoofed X-Forwarded-For prefix is ignored.
+app.set('trust proxy', 'loopback, uniquelocal');
+
+// Origins allowed to call the API from a browser, besides the page's own origin.
+// Same-origin is always allowed: the demo page and this API share a host, which
+// is how production works. CHAT_ALLOWED_ORIGINS (comma-separated) adds e.g. the
+// CRA dev server.
+const ALLOWED_ORIGINS = new Set(
+  (process.env.CHAT_ALLOWED_ORIGINS || 'http://localhost:3000')
+    .split(',').map((o) => o.trim()).filter(Boolean)
+);
+
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // not a cross-origin browser request; the rate limit still applies
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  let originHost;
+  try { originHost = new URL(origin).hostname; } catch { return false; }
+  // req.hostname honours X-Forwarded-Host only from a trusted proxy hop
+  // (trust proxy above); from anyone else it is the Host header.
+  return originHost === req.hostname;
+}
+
+app.use(cors((req, cb) => cb(null, { origin: originAllowed(req) })));
+app.use('/api', (req, res, next) => {
+  if (!originAllowed(req)) return res.status(403).json({ error: 'Origin not allowed' });
+  next();
+});
+
+// Per-client fixed-window rate limit on the routes that call OpenAI. In-memory,
+// which is right for the single demo process. CHAT_RATE_LIMIT requests per
+// CHAT_RATE_WINDOW_MS per client IP.
+const RATE_LIMIT = parseInt(process.env.CHAT_RATE_LIMIT || '20', 10);
+const RATE_WINDOW_MS = parseInt(process.env.CHAT_RATE_WINDOW_MS || String(10 * 60 * 1000), 10);
+const rateHits = new Map(); // ip -> { count, resetAt }
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, e] of rateHits) if (e.resetAt <= now) rateHits.delete(ip);
+}, 60 * 1000).unref();
+
+// Rate-limit key: IPv4 as is (IPv4-mapped IPv6 unwrapped); IPv6 by its /64,
+// since one client typically holds a whole /64 and could rotate addresses in it.
+function rateKey(ip) {
+  if (!ip) return 'unknown';
+  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mapped) return mapped[1];
+  if (!ip.includes(':')) return ip;
+  const [head, tail] = ip.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail !== undefined ? (tail ? tail.split(':') : []) : null;
+  const groups = t === null ? h : [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+  return groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(':') + '::/64';
+}
+
+// Global daily request budget: the real ceiling on spend, because the per-client
+// limit alone grows with the number of clients. CHAT_DAILY_BUDGET requests per UTC
+// day across everyone; past it the assistant answers 503 until midnight UTC.
+const DAILY_BUDGET = parseInt(process.env.CHAT_DAILY_BUDGET || '2000', 10);
+let budgetDay = '';
+let budgetUsed = 0;
+
+function dailyBudget(req, res, next) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== budgetDay) { budgetDay = today; budgetUsed = 0; }
+  if (budgetUsed >= DAILY_BUDGET) {
+    if (budgetUsed === DAILY_BUDGET) console.warn(`⚠️  Chat daily budget of ${DAILY_BUDGET} requests reached for ${today}; answering 503 until 00:00 UTC.`);
+    budgetUsed += 1;
+    return res.status(503).json({ error: 'The assistant is resting for today, please try again tomorrow' });
+  }
+  budgetUsed += 1;
+  next();
+}
+
+function rateLimit(req, res, next) {
+  const now = Date.now();
+  const ip = rateKey(req.ip);
+  let e = rateHits.get(ip);
+  if (!e || e.resetAt <= now) { e = { count: 0, resetAt: now + RATE_WINDOW_MS }; rateHits.set(ip, e); }
+  e.count += 1;
+  if (e.count > RATE_LIMIT) {
+    res.set('Retry-After', String(Math.ceil((e.resetAt - now) / 1000)));
+    return res.status(429).json({ error: 'Too many requests, please try again later' });
+  }
+  next();
+}
+
+// Input caps, checked before any model call. Model and max_completion_tokens
+// are fixed server-side in each route; the caller controls only these.
+const MAX_MESSAGE_CHARS = 2000;
+const MAX_HISTORY_ITEMS = 20;
+const MAX_HISTORY_ITEM_CHARS = 4000; // ~ a 1000-token reply
+const MAX_TOOL_CALLS = 5;
+const MAX_TOOL_ARG_CHARS = 2000;
+const MAX_TOOL_RESULT_CHARS = 4000;
+const MAX_CONTEXT_STRING = 200;
+const MAX_CART_ITEMS = 100;
+const MAX_CART_ITEM_CHARS = 1000;
+const TOOL_NAMES = new Set(CUSTOMER_TOOLS.map((t) => (t.function ? t.function.name : t.name)));
+
+const cut = (v, n) => String(v == null ? '' : (typeof v === 'string' ? v : JSON.stringify(v))).slice(0, n);
+
+// History comes back from the client (the server is stateless), so every item
+// is REBUILT from a whitelist, never passed through. Only user and assistant
+// turns survive, which drops forged system / developer / tool / function turns.
+// Assistant turns keep the tool_calls and tool_results that the server itself
+// emitted in updatedHistory, limited to known tools and bounded in size,
+// because "add those to my cart" resolves products from them. The model sees
+// only the last MAX_HISTORY_ITEMS items. The UI sends the WHOLE conversation
+// every turn, so a long chat is trimmed, never refused.
+function sanitizeHistory(history) {
+  if (!Array.isArray(history)) return [];
+  const out = [];
+  for (const m of history.slice(-MAX_HISTORY_ITEMS)) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
+    const item = { role: m.role, content: cut(m.content, MAX_HISTORY_ITEM_CHARS) };
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls)) {
+      const calls = m.tool_calls
+        .filter((c) => c && c.function && TOOL_NAMES.has(c.function.name))
+        .slice(0, MAX_TOOL_CALLS)
+        .map((c) => ({
+          id: cut(c.id, 100),
+          type: 'function',
+          function: { name: c.function.name, arguments: cut(c.function.arguments, MAX_TOOL_ARG_CHARS) },
+        }));
+      if (calls.length) {
+        item.tool_calls = calls;
+        item.tool_results = (Array.isArray(m.tool_results) ? m.tool_results : [])
+          .filter((r) => r && TOOL_NAMES.has(r.tool_name))
+          .slice(0, MAX_TOOL_CALLS)
+          .map((r) => {
+            const json = JSON.stringify(r.result === undefined ? null : r.result);
+            if (json.length <= MAX_TOOL_RESULT_CHARS) return { tool_name: r.tool_name, result: r.result };
+            // Over the cap, the result becomes a truncated string: still useful
+            // text for the model. The route JSON.stringify()s it again, and
+            // escaping can nearly double it, so bound the SERIALISED length,
+            // which is what the model sees.
+            let t = json.slice(0, MAX_TOOL_RESULT_CHARS);
+            while (JSON.stringify(t).length > MAX_TOOL_RESULT_CHARS) t = t.slice(0, Math.floor(t.length * 0.9));
+            return { tool_name: r.tool_name, result: t };
+          });
+      }
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+// Context is rebuilt with only the fields the routes and tools read: userId /
+// user (system prompt, personalisation), currentPage (system prompt), cartItems
+// (count in the prompt, passed to the tools).
+function sanitizeContext(ctx) {
+  const c = ctx && typeof ctx === 'object' && !Array.isArray(ctx) ? ctx : {};
+  const out = {};
+  for (const k of ['userId', 'user', 'currentPage']) {
+    if (c[k] != null && c[k] !== '') out[k] = cut(c[k], MAX_CONTEXT_STRING);
+  }
+  out.cartItems = (Array.isArray(c.cartItems) ? c.cartItems : [])
+    .slice(0, MAX_CART_ITEMS)
+    .filter((it) => it && typeof it === 'object' && JSON.stringify(it).length <= MAX_CART_ITEM_CHARS);
+  return out;
+}
+
+function capInput(req, res, next) {
+  const body = req.body || {};
+  if (typeof body.message === 'string' && body.message.length > MAX_MESSAGE_CHARS) {
+    return res.status(400).json({ error: `Message is limited to ${MAX_MESSAGE_CHARS} characters` });
+  }
+  body.conversationHistory = sanitizeHistory(body.conversationHistory);
+  body.context = sanitizeContext(body.context);
+  next();
+}
+
+// 256 kB: room for a long chat's full history (trimmed above), far below the old 10 MB.
+app.use(express.json({ limit: '256kb' }));
+app.use('/api/assistant', rateLimit, dailyBudget, capInput);
 
 // Serve static files from React build
 app.use(express.static(path.join(__dirname, 'build')));
@@ -99,78 +280,6 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-/**
- * Chat completion endpoint
- * Accepts messages and tools, returns OpenAI chat completion
- */
-app.post('/api/chat/completions', async (req, res) => {
-  try {
-    // Check if OpenAI client is properly initialized
-    if (!openai) {
-      return res.status(500).json({
-        error: 'Azure OpenAI client not properly configured',
-        message: 'Please check your Azure OpenAI environment variables'
-      });
-    }
-
-    const { messages, tools, max_completion_tokens = 1000 } = req.body;
-
-    if (!messages || !Array.isArray(messages)) {
-      return res.status(400).json({
-        error: 'Invalid request: messages array is required'
-      });
-    }
-
-    const requestParams = {
-      model: AZURE_CONFIG.deploymentName,
-      messages,
-      max_completion_tokens,
-    };
-
-    // Add tools if provided
-    if (tools && Array.isArray(tools) && tools.length > 0) {
-      requestParams.tools = tools;
-      requestParams.tool_choice = 'auto';
-    }
-
-    console.log('Making OpenAI request:', {
-      model: requestParams.model,
-      messageCount: messages.length,
-      toolCount: tools ? tools.length : 0,
-      max_completion_tokens
-    });
-
-    const completion = await openai.chat.completions.create(requestParams);
-
-    console.log('OpenAI response:', {
-      id: completion.id,
-      model: completion.model,
-      usage: completion.usage,
-      finishReason: completion.choices[0]?.finish_reason,
-      hasToolCalls: !!(completion.choices[0]?.message?.tool_calls?.length),
-      toolCallCount: completion.choices[0]?.message?.tool_calls?.length || 0
-    });
-
-    res.json(completion);
-
-  } catch (error) {
-    console.error('OpenAI API Error:', error && error.message, error && error.status);
-    
-    // Handle different types of errors
-    if (error.status) {
-      res.status(error.status).json({
-        error: error.message || 'OpenAI API error',
-        code: error.code,
-        type: error.type
-      });
-    } else {
-      res.status(500).json({
-        error: 'Internal server error',
-        message: error.message
-      });
-    }
-  }
-});
 
 /**
  * Secure Customer Assistant endpoint
@@ -192,7 +301,7 @@ app.post('/api/assistant/customer', async (req, res) => {
       });
     }
 
-    // Basic rate limiting - in production, use Redis or proper rate limiter
+    // Rate limiting and input caps run before this route (rateLimit, capInput).
     const clientIP = req.ip || req.connection.remoteAddress;
     
     // Handle both context.userId (from frontend) and context.user for backward compatibility
@@ -455,8 +564,7 @@ app.post('/api/assistant/customer', async (req, res) => {
   } catch (error) {
     console.error('Customer assistant error:', error && error.message, error && error.status);
     res.status(500).json({
-      error: 'Failed to process customer request',
-      message: error.message
+      error: 'Failed to process customer request'
     });
   }
 });
@@ -481,7 +589,7 @@ app.post('/api/assistant/admin', async (req, res) => {
       });
     }
 
-    // Basic rate limiting - in production, use Redis or proper rate limiter
+    // Rate limiting and input caps run before this route (rateLimit, capInput).
     const clientIP = req.ip || req.connection.remoteAddress;
     console.log(`Admin assistant request from ${clientIP}: "${message.substring(0, 50)}..."`);
 
@@ -491,7 +599,6 @@ app.post('/api/assistant/admin', async (req, res) => {
         content: `You are an AI assistant for grocery store administrators and managers. 
         
         Admin context:
-        - Request from: ${clientIP}
         - Timestamp: ${new Date().toISOString()}
         
         You can help with:
@@ -527,27 +634,14 @@ app.post('/api/assistant/admin', async (req, res) => {
   } catch (error) {
     console.error('Admin assistant error:', error && error.message, error && error.status);
     res.status(500).json({
-      error: 'Failed to process admin request',
-      message: error.message
+      error: 'Failed to process admin request'
     });
   }
 });
 
-/**
- * Get available models endpoint (for debugging)
- */
-app.get('/api/models', async (req, res) => {
-  try {
-    const models = await openai.models.list();
-    res.json(models);
-  } catch (error) {
-    console.error('Error fetching models:', error && error.message, error && error.status);
-    res.status(500).json({
-      error: 'Failed to fetch models',
-      message: error.message
-    });
-  }
-});
+
+// Unknown API paths are a 404, not the SPA's index.html.
+app.all('/api/*', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 // Serve React app for all non-API routes (catch-all for client-side routing)
 // This must come AFTER all API routes to avoid catching them
@@ -558,20 +652,18 @@ app.get('*', (req, res) => {
 // Error handling middleware
 app.use((error, req, res, next) => {
   console.error('Unhandled error:', error && error.message, error && error.status);
-  res.status(500).json({
-    error: 'Internal server error',
-    message: error.message
+  const status = error && Number.isInteger(error.status) && error.status >= 400 && error.status < 500 ? error.status : 500;
+  res.status(status).json({
+    error: status === 413 ? 'Request body too large' : status === 500 ? 'Internal server error' : 'Bad request'
   });
 });
 
-// Start server
-app.listen(PORT, () => {
+// Start server (only when run directly; tests require() the app)
+if (require.main === module) app.listen(PORT, () => {
   console.log(`🚀 Chat backend server running on port ${PORT}`);
   console.log(`📍 Health check: http://localhost:${PORT}/health`);
-  console.log(`🤖 Chat endpoint: http://localhost:${PORT}/api/chat/completions`);
   console.log(`🛒 Customer assistant: http://localhost:${PORT}/api/assistant/customer`);
   console.log(`👨‍💼 Admin assistant: http://localhost:${PORT}/api/assistant/admin`);
-  console.log(`📊 Models endpoint: http://localhost:${PORT}/api/models`);
   
   // Log configuration (without sensitive data)
   console.log('\n🔧 Configuration:');
@@ -584,3 +676,7 @@ app.listen(PORT, () => {
 });
 
 module.exports = app;
+module.exports.limits = {
+  sanitizeHistory, sanitizeContext, rateKey,
+  MAX_MESSAGE_CHARS, MAX_HISTORY_ITEMS, MAX_HISTORY_ITEM_CHARS,
+};
